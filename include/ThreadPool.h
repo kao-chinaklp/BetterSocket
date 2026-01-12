@@ -6,6 +6,7 @@
 #include <future>
 #include <mutex>
 #include <queue>
+#include <stop_token>
 #include <thread>
 #include <vector>
 
@@ -19,14 +20,16 @@ class ThreadPool {
         template<typename F, typename... Args>
         auto Submit(F&& f, Args&&... args)->std::future<std::invoke_result_t<F, Args...>>;
 
-    private:
-        void WorkerThread();
+        void RequestStop();
 
-        std::vector<std::thread> Workers;
+    private:
+        void WorkerThread(const std::stop_token& stopToken);
+
+        std::vector<std::jthread> Workers;
         std::queue<std::function<void()>> Tasks;
 
         std::mutex Mutex;
-        std::condition_variable Condition;
+        std::condition_variable_any Condition;
         std::atomic<bool> Stop{false};
 };
 

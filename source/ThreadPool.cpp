@@ -2,25 +2,23 @@
 
 ThreadPool::ThreadPool(uint numThreads) {
     for(uint i=0;i<numThreads;++i)
-        Workers.emplace_back(&ThreadPool::WorkerThread, this);
+        Workers.emplace_back([this](const std::stop_token& token){WorkerThread(token);});
 }
 
 ThreadPool::~ThreadPool() {
-    Stop=true;
-    Condition.notify_all();
-    for(std::thread &worker:Workers)
-        if(worker.joinable())worker.join();
+    RequestStop();
 }
 
-void ThreadPool::WorkerThread() {
-    while(!Stop) {
+void ThreadPool::WorkerThread(const std::stop_token& stopToken) {
+    while(!stopToken.stop_requested()) {
         std::function<void()> task;
         {
             std::unique_lock lock(Mutex);
+            Condition.wait(lock, stopToken, [this]{return Stop.load()||!Tasks.empty();});
 
-            // Wait until there is a task or the pool is stopped
-            Condition.wait(lock, [this]{return Stop||!Tasks.empty();});
-            if(Stop&&Tasks.empty())return;
+            if(Stop.load()&&Tasks.empty())return;
+            if(stopToken.stop_requested()&&Tasks.empty())return;
+
             task=std::move(Tasks.front());
             Tasks.pop();
         }
@@ -44,4 +42,14 @@ auto ThreadPool::Submit(F&& f, Args&&... args)->std::future<std::invoke_result_t
     // Notify one worker thread
     Condition.notify_one();
     return res;
+}
+
+void ThreadPool::RequestStop() {
+    {
+        std::unique_lock lock(Mutex);
+        Stop=true;
+    }
+
+    for (auto& worker:Workers)worker.request_stop();
+    Condition.notify_all();
 }
